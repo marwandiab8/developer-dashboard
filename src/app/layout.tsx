@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AppShell } from "../components/AppShell";
+import { SignInGate } from "../components/SignInGate";
 import { AuthProvider } from "../lib/auth/AuthProvider";
 import { DashboardProvider } from "../lib/repositories/repositoryContext";
 import "./globals.css";
@@ -18,9 +19,11 @@ export default function RootLayout({
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full">
         <AuthProvider>
-          <DashboardProvider>
-            <AppShell>{children}</AppShell>
-          </DashboardProvider>
+          <SignInGate>
+            <DashboardProvider>
+              <AppShell>{children}</AppShell>
+            </DashboardProvider>
+          </SignInGate>
         </AuthProvider>
       </body>
     </html>

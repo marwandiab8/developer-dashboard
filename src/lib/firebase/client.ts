@@ -1,9 +1,9 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, type Auth } from "firebase/auth";
 import {
-  enableIndexedDbPersistence,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   type Firestore,
 } from "firebase/firestore";
 
@@ -23,16 +23,12 @@ export type FirebaseConfig = {
   appId: string;
 };
 
-export type FirestorePersistenceStatus =
-  | { state: "enabled"; reason: null }
-  | {
-      state: "unavailable";
-      reason: "multiple-tabs" | "unsupported" | "non-browser" | "unexpected";
-    };
-
+// Firebase is the only copy of the dashboard: Firestore keeps what this tab has loaded
+// in memory and never writes a copy to the browser's storage.
 const FIRESTORE_SETTINGS = {
   experimentalAutoDetectLongPolling: true,
-} as const;
+  localCache: memoryLocalCache(),
+};
 
 export const readAndValidateFirebaseConfig = (): FirebaseConfig => {
   const config = {
@@ -88,9 +84,6 @@ export const readAndValidateFirebaseConfig = (): FirebaseConfig => {
 };
 
 let cached: FirebaseClient | null = null;
-const persistencePromises = new WeakMap<Firestore, Promise<FirestorePersistenceStatus>>();
-const persistenceStatuses = new WeakMap<Firestore, FirestorePersistenceStatus>();
-
 const firebaseErrorCode = (error: unknown): string => {
   if (!error || typeof error !== "object" || !("code" in error)) {
     return "";
@@ -98,26 +91,6 @@ const firebaseErrorCode = (error: unknown): string => {
 
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" ? code.replace(/^firestore\//, "") : "";
-};
-
-const firebaseErrorMessage = (error: unknown): string => {
-  if (!error || typeof error !== "object" || !("message" in error)) {
-    return "";
-  }
-
-  const message = (error as { message?: unknown }).message;
-  return typeof message === "string" ? message.toLowerCase() : "";
-};
-
-const isMultipleTabPersistenceError = (error: unknown): boolean => {
-  if (firebaseErrorCode(error) !== "failed-precondition") {
-    return false;
-  }
-
-  const message = firebaseErrorMessage(error);
-  return message.includes("failed to obtain exclusive access to the persistence layer")
-    || message.includes("another browser tab")
-    || message.includes("another tab is open");
 };
 
 const isExistingFirestoreWithDifferentSettings = (error: unknown): boolean => {
@@ -173,58 +146,6 @@ export function getFirebaseClient(): FirebaseClient {
   cached = createFirebaseClient();
   return cached;
 }
-
-/**
- * Attempts to activate Firestore's durable browser cache exactly once for a
- * configured Firestore instance. Every repository entry point awaits this
- * promise before its first read, write, or listener. A persistence limitation
- * is reported as a non-sensitive status instead of blocking the local-first UI.
- */
-export function initializeFirebaseFirestorePersistence(
-  firestore: Firestore = getFirebaseClient().db,
-): Promise<FirestorePersistenceStatus> {
-  const existing = persistencePromises.get(firestore);
-  if (existing) {
-    return existing;
-  }
-
-  const initialization = (async (): Promise<FirestorePersistenceStatus> => {
-    if (typeof window === "undefined") {
-      return { state: "unavailable", reason: "non-browser" };
-    }
-
-    try {
-      await enableIndexedDbPersistence(firestore);
-      return { state: "enabled", reason: null };
-    } catch (error) {
-      const code = firebaseErrorCode(error);
-      if (isMultipleTabPersistenceError(error)) {
-        return { state: "unavailable", reason: "multiple-tabs" };
-      }
-      if (code === "unimplemented") {
-        return { state: "unavailable", reason: "unsupported" };
-      }
-
-      // Do not include the SDK error or identifiers in this message. The
-      // category is sufficient operational evidence and local recovery remains
-      // available when native Firestore persistence cannot start.
-      console.warn(
-        "Firestore offline persistence is unavailable due to an unexpected initialization error; local recovery remains active.",
-      );
-      return { state: "unavailable", reason: "unexpected" };
-    }
-  })().then((status) => {
-    persistenceStatuses.set(firestore, status);
-    return status;
-  });
-
-  persistencePromises.set(firestore, initialization);
-  return initialization;
-}
-
-export const getFirebaseFirestorePersistenceStatus = (
-  firestore: Firestore = getFirebaseClient().db,
-): FirestorePersistenceStatus | null => persistenceStatuses.get(firestore) ?? null;
 
 export const getFirebaseApp = (): FirebaseApp => getFirebaseClient().app;
 export const getFirebaseAuth = (): Auth => getFirebaseClient().auth;

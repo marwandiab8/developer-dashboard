@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SCHEMA_VERSION } from "../src/lib/constants";
 import { generateTaskPrompt } from "../src/lib/markdown/generateTaskPrompt";
-import { createMigrationLayer } from "../src/lib/repositories/localAdapter";
 import { dashboardReducer } from "../src/lib/repositories/reducer";
 import { seedDashboardData } from "../src/lib/seed";
 import {
@@ -14,24 +12,6 @@ import {
 } from "../src/lib/workflow";
 
 describe("shared development workflow", () => {
-  it("migrates V1 lifecycle values idempotently without dropping records", () => {
-    const legacy = structuredClone(seedDashboardData());
-    legacy.schemaVersion = 1;
-    legacy.ideas[1].status = "accepted";
-    legacy.tasks[0].status = "backlog";
-    legacy.codexPrompts[0].status = "used";
-
-    const migrated = createMigrationLayer(legacy);
-    const retried = createMigrationLayer(migrated);
-
-    expect(migrated.schemaVersion).toBe(SCHEMA_VERSION);
-    expect(migrated.projects).toHaveLength(legacy.projects.length);
-    expect(migrated.ideas[1]).toMatchObject({ status: "ready_for_review", legacyStatus: "accepted" });
-    expect(migrated.tasks[0]).toMatchObject({ status: "open", legacyStatus: "backlog" });
-    expect(migrated.codexPrompts[0]).toMatchObject({ status: "completed", legacyStatus: "used" });
-    expect(retried).toEqual(migrated);
-  });
-
   it("orders the task queue by lifecycle, priority, then recency", () => {
     const data = seedDashboardData();
     const template = data.tasks[0];

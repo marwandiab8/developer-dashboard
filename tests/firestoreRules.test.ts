@@ -22,10 +22,6 @@ vi.mock("../src/lib/firebase/client", () => ({
     auth: { currentUser: firebaseClientState.currentUser },
     db: firebaseClientState.db,
   }),
-  initializeFirebaseFirestorePersistence: vi.fn(async () => ({
-    state: "enabled",
-    reason: null,
-  })),
 }));
 
 vi.mock("../src/lib/firebase/userDocument", () => ({
@@ -87,6 +83,28 @@ describeWithEmulator("Firestore client privilege boundaries", () => {
       await assertSucceeds(setDoc(entity, { ownerField: collectionName }));
       await assertSucceeds(getDoc(entity));
     }
+  });
+
+  it("lets the owner file an old browser copy once, and nobody change or remove it", async () => {
+    const ownerDb = environment.authenticatedContext("owner").firestore();
+    const otherDb = environment.authenticatedContext("other").firestore();
+    const copy = {
+      copyId: "copy-1",
+      part: 1,
+      parts: 1,
+      keys: ["developer-dashboard:data:v1"],
+      browser: "test browser",
+      content: "{}",
+      savedAt: serverTimestamp(),
+    };
+
+    await assertSucceeds(setDoc(doc(ownerDb, "users/owner/oldBrowserCopies/copy-1"), copy));
+    await assertSucceeds(getDoc(doc(ownerDb, "users/owner/oldBrowserCopies/copy-1")));
+    await assertFails(setDoc(doc(ownerDb, "users/owner/oldBrowserCopies/copy-1"), { ...copy, content: "changed" }));
+    await assertFails(deleteDoc(doc(ownerDb, "users/owner/oldBrowserCopies/copy-1")));
+    await assertFails(setDoc(doc(ownerDb, "users/owner/oldBrowserCopies/copy-2"), { ...copy, extra: true }));
+    await assertFails(getDoc(doc(otherDb, "users/owner/oldBrowserCopies/copy-1")));
+    await assertFails(setDoc(doc(otherDb, "users/owner/oldBrowserCopies/copy-3"), copy));
   });
 
   it("denies signed-out and cross-UID access", async () => {

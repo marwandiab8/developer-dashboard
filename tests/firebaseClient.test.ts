@@ -5,13 +5,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const {
   app,
   db,
-  enableIndexedDbPersistenceMock,
   getAppsMock,
   getAppMock,
   getAuthMock,
   getFirestoreMock,
   initializeAppMock,
   initializeFirestoreMock,
+  memoryLocalCacheMock,
   setCustomParametersMock,
 } = vi.hoisted(() => {
   const app = { name: "dashboard-test-app" };
@@ -21,13 +21,13 @@ const {
     app,
     auth,
     db,
-    enableIndexedDbPersistenceMock: vi.fn(async () => undefined),
     getAppsMock: vi.fn<() => Array<typeof app>>(() => []),
     getAppMock: vi.fn(() => app),
     getAuthMock: vi.fn(() => auth),
     getFirestoreMock: vi.fn(() => db),
     initializeAppMock: vi.fn(() => app),
     initializeFirestoreMock: vi.fn(() => db),
+    memoryLocalCacheMock: vi.fn(() => ({ kind: "memory" })),
     setCustomParametersMock: vi.fn(),
   };
 });
@@ -46,15 +46,13 @@ vi.mock("firebase/auth", () => ({
 }));
 
 vi.mock("firebase/firestore", () => ({
-  enableIndexedDbPersistence: enableIndexedDbPersistenceMock,
   getFirestore: getFirestoreMock,
   initializeFirestore: initializeFirestoreMock,
+  memoryLocalCache: memoryLocalCacheMock,
 }));
 
 import {
   getFirebaseClient,
-  getFirebaseFirestorePersistenceStatus,
-  initializeFirebaseFirestorePersistence,
   readAndValidateFirebaseConfig,
 } from "../src/lib/firebase/client";
 
@@ -69,8 +67,6 @@ describe("firebase client environment configuration", () => {
   };
 
   beforeEach(() => {
-    enableIndexedDbPersistenceMock.mockReset();
-    enableIndexedDbPersistenceMock.mockResolvedValue(undefined);
     getAppsMock.mockReset();
     getAppsMock.mockReturnValue([]);
     getAppMock.mockReset();
@@ -175,8 +171,10 @@ describe("firebase client environment configuration", () => {
       const client = getFirebaseClient();
 
       expect(client.db).toBe(db);
+      // Firebase is the only copy: Firestore keeps data in memory, never in browser storage.
       expect(initializeFirestoreMock).toHaveBeenCalledWith(app, {
         experimentalAutoDetectLongPolling: true,
+        localCache: { kind: "memory" },
       });
       expect(getFirestoreMock).not.toHaveBeenCalled();
       expect(
@@ -213,90 +211,6 @@ describe("firebase client environment configuration", () => {
       expect(getFirestoreMock).toHaveBeenCalledWith(app);
     } finally {
       process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = previousProjectId;
-    }
-  });
-
-  it("records successful persistence and initializes each Firestore instance once", async () => {
-    const firestore = {} as Parameters<typeof initializeFirebaseFirestorePersistence>[0];
-
-    await expect(initializeFirebaseFirestorePersistence(firestore)).resolves.toEqual({
-      state: "enabled",
-      reason: null,
-    });
-    await expect(initializeFirebaseFirestorePersistence(firestore)).resolves.toEqual({
-      state: "enabled",
-      reason: null,
-    });
-
-    expect(enableIndexedDbPersistenceMock).toHaveBeenCalledTimes(1);
-    expect(enableIndexedDbPersistenceMock).toHaveBeenCalledWith(firestore);
-    expect(getFirebaseFirestorePersistenceStatus(firestore)).toEqual({
-      state: "enabled",
-      reason: null,
-    });
-  });
-
-  it("classifies multiple-tab and unsupported persistence failures safely", async () => {
-    const multiTabFirestore = {} as Parameters<typeof initializeFirebaseFirestorePersistence>[0];
-    const unsupportedFirestore = {} as Parameters<typeof initializeFirebaseFirestorePersistence>[0];
-    enableIndexedDbPersistenceMock
-      .mockRejectedValueOnce({
-        code: "failed-precondition",
-        message: "Failed to obtain exclusive access to the persistence layer because another browser tab owns it.",
-      })
-      .mockRejectedValueOnce({ code: "firestore/unimplemented", message: "private details" });
-
-    await expect(initializeFirebaseFirestorePersistence(multiTabFirestore)).resolves.toEqual({
-      state: "unavailable",
-      reason: "multiple-tabs",
-    });
-    await expect(initializeFirebaseFirestorePersistence(unsupportedFirestore)).resolves.toEqual({
-      state: "unavailable",
-      reason: "unsupported",
-    });
-  });
-
-  it("does not misclassify an already-started Firestore instance as multi-tab contention", async () => {
-    const firestore = {} as Parameters<typeof initializeFirebaseFirestorePersistence>[0];
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    enableIndexedDbPersistenceMock.mockRejectedValueOnce({
-      code: "failed-precondition",
-      message: "Firestore has already been started and persistence can no longer be enabled. secret-details",
-    });
-
-    try {
-      await expect(initializeFirebaseFirestorePersistence(firestore)).resolves.toEqual({
-        state: "unavailable",
-        reason: "unexpected",
-      });
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]?.[0])).not.toContain("secret-details");
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("records an unexpected persistence failure without exposing its details", async () => {
-    const firestore = {} as Parameters<typeof initializeFirebaseFirestorePersistence>[0];
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    enableIndexedDbPersistenceMock.mockRejectedValueOnce({
-      code: "internal",
-      message: "secret-token-or-user-identifier",
-    });
-
-    try {
-      await expect(initializeFirebaseFirestorePersistence(firestore)).resolves.toEqual({
-        state: "unavailable",
-        reason: "unexpected",
-      });
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]?.[0])).not.toContain("secret-token-or-user-identifier");
-      expect(getFirebaseFirestorePersistenceStatus(firestore)).toEqual({
-        state: "unavailable",
-        reason: "unexpected",
-      });
-    } finally {
-      warn.mockRestore();
     }
   });
 });

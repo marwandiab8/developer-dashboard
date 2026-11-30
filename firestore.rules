@@ -108,6 +108,30 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      // The dashboard keeps no copy in the browser. A browser that still held the old
+      // local copy files it here once, write-only from then on, and then deletes it.
+      match /oldBrowserCopies/{copyId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && request.resource.data.keys().hasOnly([
+            'copyId',
+            'part',
+            'parts',
+            'keys',
+            'browser',
+            'content',
+            'savedAt'
+          ])
+          && request.resource.data.copyId is string
+          && request.resource.data.part is int
+          && request.resource.data.parts is int
+          && request.resource.data.keys is list
+          && request.resource.data.browser is string
+          && request.resource.data.content is string
+          && request.resource.data.savedAt == request.time;
+        allow update, delete: if false;
+      }
+
       match /{collectionName}/{documentId} {
         allow read, write: if isOwner(uid) && isDashboardCollection(collectionName);
       }

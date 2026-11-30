@@ -88,7 +88,7 @@ describe("GitHub synchronization UI", () => {
 
   it.each([
     ["unauthenticated", "Sign in required"],
-    ["loading", "Cloud sign-in pending"],
+    ["loading", "Checking sign-in"],
   ] as const)("does not call cloud synchronization while auth is %s", async (authStatus, expectedStatus) => {
     authFixture.status = authStatus;
     authFixture.user = null;
@@ -100,9 +100,9 @@ describe("GitHub synchronization UI", () => {
     expect(githubClientFixture.getStatus).not.toHaveBeenCalled();
     expect(githubClientFixture.sync).not.toHaveBeenCalled();
     expect(view.container.textContent).toContain(expectedStatus);
-    expect(view.container.textContent).toContain("local projects remain available");
+    expect(view.container.textContent).toContain("Sign in to import projects from GitHub.");
     const actionButton = Array.from(view.container.querySelectorAll("button"))
-      .find((button) => button.textContent?.includes("Sign in to sync GitHub"));
+      .find((button) => button.textContent?.includes("Sign in to import from GitHub"));
     expect(actionButton?.disabled).toBe(true);
     view.close();
   });
@@ -141,8 +141,8 @@ describe("GitHub synchronization UI", () => {
     });
     const syncedView = render(createElement(GitHubSyncPanel));
     await settle();
-    expect(syncedView.container.textContent).toContain("Sync GitHub");
-    expect(syncedView.container.textContent).toContain("Last successful sync");
+    expect(syncedView.container.textContent).toContain("Update from GitHub");
+    expect(syncedView.container.textContent).toContain("Last updated from GitHub");
     syncedView.close();
   });
 
@@ -160,7 +160,7 @@ describe("GitHub synchronization UI", () => {
 
     act(() => importButton?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await settle();
-    expect(view.container.textContent).toContain("Synchronizing GitHub...");
+    expect(view.container.textContent).toContain("Updating from GitHub...");
 
     await act(async () => {
       finishSync?.({
@@ -181,7 +181,7 @@ describe("GitHub synchronization UI", () => {
     expect(view.container.textContent).toContain("Updated3");
     expect(view.container.textContent).toContain("Unchanged80");
     expect(view.container.textContent).toContain("Failed2");
-    expect(view.container.textContent).toContain("Sync GitHub");
+    expect(view.container.textContent).toContain("Update from GitHub");
     view.close();
   });
 

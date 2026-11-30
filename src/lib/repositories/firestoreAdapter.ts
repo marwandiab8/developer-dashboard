@@ -57,15 +57,13 @@ import type {
   CloudMutationDocumentExpectation,
   MigrationState,
   ProjectRecencyTouch,
+  SnapshotMeta,
 } from "./types";
 import {
   canonicalCloudMutationValue,
   isCloudMutationContract,
 } from "./cloudMutationContract";
-import {
-  getFirebaseClient,
-  initializeFirebaseFirestorePersistence,
-} from "../firebase/client";
+import { getFirebaseClient } from "../firebase/client";
 
 type CollectionName =
   | "projects"
@@ -984,14 +982,9 @@ const addProjectRecencyWrite = (
 };
 
 export const createFirestoreRepository = async (uid: string): Promise<DashboardRepository> => {
-  const { auth, db } = getFirebaseClient();
+  const { auth } = getFirebaseClient();
   if (!auth.currentUser || auth.currentUser.uid !== uid) {
     throw new Error("Authenticated user does not match repository owner.");
-  }
-
-  await initializeFirebaseFirestorePersistence(db);
-  if (!auth.currentUser || auth.currentUser.uid !== uid) {
-    throw new Error("Authentication changed while initializing the repository.");
   }
 
   const emptyState = makeRepoState();
@@ -1515,23 +1508,32 @@ export const createFirestoreRepository = async (uid: string): Promise<DashboardR
     await batch.commit();
   };
 
-  const subscribe = (onChange: (data: DashboardData) => void, onError?: (error: unknown) => void) => {
+  const subscribe = (
+    onChange: (data: DashboardData, meta: SnapshotMeta) => void,
+    onError?: (error: unknown) => void,
+  ) => {
     const state: DashboardData = { ...emptyState };
     const listeners: Unsubscribe[] = [];
     const initializedCollections = new Set<CollectionName>();
+    const collectionsFromCache = new Set<CollectionName>();
     const expectedCollectionCount = new Set(Object.values(COLLECTIONS)).size;
     let isClosed = false;
     let hasCompleteState = false;
 
     const emit = () => {
       if (isClosed || !hasCompleteState) return;
-      onChange({ ...state, schemaVersion: SCHEMA_VERSION });
+      onChange({ ...state, schemaVersion: SCHEMA_VERSION }, { fromServer: collectionsFromCache.size === 0 });
     };
 
     const attach = <T,>(name: CollectionName, mapper: RowMap<T>) => {
       const unsubscribe = onSnapshot(
         collectionRef(uid, name),
+        // Metadata changes too, so the dashboard hears when a collection that was
+        // only known from this tab's memory has been confirmed by Firebase.
+        { includeMetadataChanges: true },
         (snapshot) => {
+          if (snapshot.metadata?.fromCache) collectionsFromCache.add(name);
+          else collectionsFromCache.delete(name);
           const rows = snapshot.docs
             .map((entry) => mapper(entry.id, entry.data() as Record<string, unknown>))
             .filter((entry): entry is T => entry !== null);

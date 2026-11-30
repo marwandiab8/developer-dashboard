@@ -55,13 +55,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const dashboard = useDashboard();
 
   const {
-    beginMigrationImport,
-    beginMigrationKeepCloud,
-    migrationState,
-    repositoryMode,
-    localPersistenceStatus,
-    localPersistenceError,
     syncStatus,
+    connectionProblem,
     lastActionError,
     clearLastActionError,
   } = dashboard;
@@ -69,7 +64,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [quickCaptureProjectId, setQuickCaptureProjectId] = useState<string | undefined>();
   const [helpOpen, setHelpOpen] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
   const quickCaptureLauncher = useRef<HTMLButtonElement | null>(null);
 
   const currentProjectId = useMemo(() => {
@@ -144,98 +138,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [pathname],
   );
 
-  const syncLabel = useMemo(() => {
-    if (syncStatus === "saving") return "Saving";
-    if (syncStatus === "offline") return "Offline";
-    if (syncStatus === "error") return "Sync error";
-    if (syncStatus === "loading") return "Loading";
-    return "Synced";
-  }, [syncStatus]);
-
-  const migrationNotice = useMemo(() => {
-    if (auth.status !== "authenticated" || !auth.user || migrationState.phase !== "required") {
-      return null;
-    }
-
-    const cloudCount = Object.values(migrationState.cloudRecordCounts)
-      .reduce((total, value) => total + value, 0);
-    const hasCloud = cloudCount > 0;
-    const isUnassignedLegacyRecovery = migrationState.markerStatus === "legacy_recovery_unassigned";
-
-    return {
-      hasCloud,
-      label: isUnassignedLegacyRecovery
-        ? "Legacy recovery is local-only until you explicitly associate it with this account."
-        : hasCloud
-          ? "Cloud already has data. Review before you merge."
-          : "Cloud is empty. Import local data to start cloud sync.",
-      importLabel: isUnassignedLegacyRecovery
-        ? "Associate recovery and import"
-        : "Import local backup",
-      keepCloudLabel: isUnassignedLegacyRecovery
-        ? "Associate recovery, then keep cloud"
-        : "Keep cloud data",
-    };
-  }, [auth.status, auth.user, migrationState]);
-
-  const isAuthenticated = auth.status === "authenticated" && Boolean(auth.user);
-  const storageLabel = isAuthenticated && repositoryMode === "cloud"
-    ? `Cloud sync: ${syncLabel}`
-    : localPersistenceStatus === "degraded"
-      ? "Local mode · Persistence degraded"
-      : isAuthenticated
-        ? `Local mode · Cloud sync ${syncLabel.toLowerCase()}`
-        : auth.status === "loading"
-          ? "Local mode · Checking cloud sign-in"
-          : "Local mode";
+  const saveLabel = syncStatus === "saving"
+    ? "Saving to Firebase…"
+    : syncStatus === "offline"
+      ? "Offline: changes are saved when you're back online"
+      : syncStatus === "error"
+        ? "Not connected to Firebase"
+        : "All changes saved in Firebase";
 
   const issueMessages = useMemo(() => {
     const messages: string[] = [];
-    if (localPersistenceStatus === "degraded") {
-      messages.push(localPersistenceError
-        ?? "Local persistence is degraded. Latest work is visible only in this tab and is not durably stored.");
+    if (connectionProblem) messages.push(connectionProblem);
+    if (syncStatus === "offline") {
+      messages.push("You're offline. Changes you make now are saved to Firebase when the connection comes back; keep this tab open until then.");
     }
-    if (!isAuthenticated && auth.lastError) {
-      messages.push(`Cloud sign-in unavailable: ${auth.lastError} Local data remains available.`);
-    }
-    if (isAuthenticated && repositoryMode === "cloud" && ["offline", "error"].includes(syncStatus)) {
-      messages.push(syncStatus === "offline" ? "Cloud sync is offline." : "Cloud sync needs attention.");
-    }
-    if (lastActionError) messages.push("A recent cloud action needs attention. Your local work is still available.");
-    if (migrationNotice) messages.push(migrationNotice.label);
+    if (lastActionError) messages.push(lastActionError);
     return [...new Set(messages)];
-  }, [
-    auth.lastError,
-    isAuthenticated,
-    lastActionError,
-    localPersistenceError,
-    localPersistenceStatus,
-    migrationNotice,
-    repositoryMode,
-    syncStatus,
-  ]);
+  }, [connectionProblem, lastActionError, syncStatus]);
 
   const accountInitial = auth.user?.displayName?.trim().charAt(0)
     || auth.user?.email?.trim().charAt(0)
     || "A";
-
-  const startImport = useCallback(async () => {
-    setIsImporting(true);
-    try {
-      await beginMigrationImport();
-    } finally {
-      setIsImporting(false);
-    }
-  }, [beginMigrationImport]);
-
-  const keepCloud = useCallback(async () => {
-    setIsImporting(true);
-    try {
-      await beginMigrationKeepCloud();
-    } finally {
-      setIsImporting(false);
-    }
-  }, [beginMigrationKeepCloud]);
 
   return (
     <div className="dd-page-shell dd-surface">
@@ -290,57 +213,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-full bg-slate-950 text-sm font-semibold uppercase text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                 aria-label="Open account menu"
               >
-                {isAuthenticated ? accountInitial : "A"}
+                {accountInitial}
               </summary>
               <div className="absolute right-0 mt-3 w-[min(21rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl">
-                {isAuthenticated && auth.user ? (
-                  <div>
-                    <p className="font-semibold text-slate-950">{auth.user.displayName || "Signed in"}</p>
-                    {auth.user.email ? <p className="mt-0.5 truncate text-sm text-slate-500">{auth.user.email}</p> : null}
-                  </div>
-                ) : (
-                  <div>
-                    <p className="font-semibold text-slate-950">Local workspace</p>
-                    <p className="mt-1 text-sm text-slate-500">Sign in only when you want cloud sync.</p>
-                  </div>
-                )}
-
-                <div className="mt-4 rounded-xl bg-slate-50 p-3">
-                  <p id="dashboard-storage-mode" className="text-sm font-medium text-slate-800" role="status">
-                    {storageLabel}
-                  </p>
-                  <p className="mt-1 text-xs leading-5 text-slate-500">
-                    {repositoryMode === "cloud" && isAuthenticated
-                      ? "Your dashboard is connected to your account."
-                      : "Your dashboard remains fully usable on this device."}
-                  </p>
+                <div>
+                  <p className="font-semibold text-slate-950">{auth.user?.displayName || "Signed in"}</p>
+                  {auth.user?.email ? <p className="mt-0.5 truncate text-sm text-slate-500">{auth.user.email}</p> : null}
                 </div>
 
-                {migrationNotice ? (
-                  <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                    <p className="text-sm leading-5 text-amber-900">{migrationNotice.label}</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {migrationNotice.hasCloud ? (
-                        <button
-                          type="button"
-                          onClick={() => void keepCloud()}
-                          className="dd-btn dd-btn--secondary min-h-10 px-3 py-1.5 text-xs"
-                          disabled={isImporting || migrationState.phase !== "required"}
-                        >
-                          {migrationNotice.keepCloudLabel}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => void startImport()}
-                        className="dd-btn dd-btn--primary min-h-10 px-3 py-1.5 text-xs"
-                        disabled={isImporting || migrationState.phase !== "required"}
-                      >
-                        {isImporting ? "Working..." : migrationNotice.importLabel}
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
+                <div className="mt-4 rounded-xl bg-slate-50 p-3">
+                  <p id="dashboard-save-status" className="text-sm font-medium text-slate-800" role="status">
+                    {saveLabel}
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">
+                    One dashboard, stored in Firebase. Nothing is kept on this device.
+                  </p>
+                </div>
 
                 <div className="mt-4 grid gap-2 border-t border-slate-200 pt-4">
                   <button
@@ -350,25 +238,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   >
                     Keyboard shortcuts
                   </button>
-                  {isAuthenticated ? (
-                    <button
-                      type="button"
-                      onClick={() => void auth.signOut()}
-                      className="min-h-11 rounded-lg px-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                    >
-                      Sign out
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void auth.signInWithGoogle()}
-                      className="dd-btn dd-btn--secondary justify-start"
-                      disabled={auth.status === "loading"}
-                      aria-describedby="dashboard-storage-mode"
-                    >
-                      {auth.status === "loading" ? "Checking sign-in..." : "Sign in to sync"}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => void auth.signOut()}
+                    className="min-h-11 rounded-lg px-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
+                    Sign out
+                  </button>
                 </div>
               </div>
             </details>

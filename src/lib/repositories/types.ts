@@ -175,6 +175,11 @@ export interface PendingCloudReconciliationAction {
   recordedAt: string;
 }
 
+export interface SnapshotMeta {
+  /** False while any part of the data is only what this tab already had in memory. */
+  fromServer: boolean;
+}
+
 export interface DashboardRepository {
   load: () => Promise<DashboardData>;
   save: (data: DashboardData) => Promise<void>;
@@ -185,7 +190,10 @@ export interface DashboardRepository {
     operationId?: string,
     mutation?: CloudMutationContract,
   ) => Promise<void>;
-  subscribe: (onChange: (data: DashboardData) => void, onError?: (error: unknown) => void) => () => void;
+  subscribe: (
+    onChange: (data: DashboardData, meta: SnapshotMeta) => void,
+    onError?: (error: unknown) => void,
+  ) => () => void;
   hasData: () => Promise<boolean>;
   getCounts: () => Promise<Record<string, number>>;
   getMigrationState: () => Promise<MigrationState>;

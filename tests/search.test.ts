@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { searchDashboard } from "../src/lib/repositories/localAdapter";
+import { searchDashboard } from "../src/lib/repositories/search";
 import { seedDashboardData } from "../src/lib/seed";
 
 describe("search indexing", () => {

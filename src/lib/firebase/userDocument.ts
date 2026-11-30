@@ -1,9 +1,6 @@
 import { doc, getDoc, serverTimestamp, setDoc, type DocumentData } from "firebase/firestore";
 import { SCHEMA_VERSION } from "../constants";
-import {
-  getFirebaseClient,
-  initializeFirebaseFirestorePersistence,
-} from "./client";
+import { getFirebaseClient } from "./client";
 
 type SnapshotData = DocumentData & {
   createdAt?: unknown;
@@ -53,15 +50,6 @@ export const mapUserDocumentPayload = (
 
 export const upsertUserDocument = async (uid: string): Promise<void> => {
   const { auth, db } = getFirebaseClient();
-  if (!auth.currentUser || auth.currentUser.uid !== uid) {
-    return;
-  }
-
-  // AuthProvider can synchronize this document before the repository is
-  // created. Keep persistence preparation at this boundary as well so no
-  // caller can start Firestore with an earlier read or write.
-  await initializeFirebaseFirestorePersistence(db);
-
   if (!auth.currentUser || auth.currentUser.uid !== uid) {
     return;
   }

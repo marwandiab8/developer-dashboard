@@ -24,29 +24,20 @@ const authFixture = vi.hoisted<AuthFixtureState>(() => ({
 
 const dashboardFixture = {
   data: seedDashboardData(),
-  beginMigrationImport: vi.fn(),
-  beginMigrationKeepCloud: vi.fn(),
-  repositoryMode: "local" as "local" | "cloud",
-  migrationState: {
-    phase: "idle",
-    hasLocalData: false,
-    hasCloudData: false,
-    localRecordCounts: {},
-    cloudRecordCounts: {},
-    markerStatus: "not_started",
-    error: null,
-    startedAt: null,
-    completedAt: null,
-    version: 1,
-  },
-  localPersistenceStatus: "durable" as "durable" | "degraded",
-  localPersistenceError: null as string | null,
   isMutationReady: true,
-  syncStatus: "synced" as const,
-  lastActionError: null,
+  syncStatus: "synced" as "synced" | "saving" | "offline" | "error" | "loading",
+  connectionProblem: null as string | null,
+  lastActionError: null as string | null,
   clearLastActionError: vi.fn(),
   runQuickCapture: vi.fn(),
 };
+
+const signedInUser = {
+  uid: "u1",
+  email: "dev@example.com",
+  displayName: "Developer",
+  photoURL: "https://example.com/photo.jpg",
+} as User;
 
 vi.mock("../src/lib/auth/useAuth", () => ({
   useAuth: () => authFixture,
@@ -83,53 +74,23 @@ const mountShell = () => {
   return { container, root };
 };
 
-describe("AppShell authentication states", () => {
+describe("AppShell (signed in, Firebase only)", () => {
   beforeEach(() => {
-    authFixture.status = "loading";
-    authFixture.user = null;
+    // The shell is only ever shown to a signed-in user (SignInGate handles everyone else).
+    authFixture.status = "authenticated";
+    authFixture.user = signedInUser;
     authFixture.lastError = null;
     authFixture.signInWithGoogle = vi.fn();
     authFixture.signOut = vi.fn();
-    dashboardFixture.beginMigrationImport.mockReset();
-    dashboardFixture.beginMigrationKeepCloud.mockReset();
     dashboardFixture.runQuickCapture.mockReset();
     dashboardFixture.runQuickCapture.mockResolvedValue({ ok: true });
     dashboardFixture.isMutationReady = true;
-    dashboardFixture.repositoryMode = "local";
-    dashboardFixture.localPersistenceStatus = "durable";
-    dashboardFixture.localPersistenceError = null;
-    dashboardFixture.migrationState.phase = "idle";
-    dashboardFixture.migrationState.markerStatus = "not_started";
-    dashboardFixture.migrationState.hasLocalData = false;
-    dashboardFixture.migrationState.localRecordCounts = {};
-    dashboardFixture.migrationState.hasCloudData = false;
-    dashboardFixture.migrationState.cloudRecordCounts = {};
-  });
-
-  it("keeps the complete local shell available while auth status is resolving", () => {
-    authFixture.status = "loading";
-    authFixture.user = null;
-    authFixture.lastError = null;
-
-    const { container, root } = mountShell();
-
-    try {
-      expect(container.textContent).toContain("Dashboard content");
-      expect(container.textContent).toContain("Local mode · Checking cloud sign-in");
-      expect(container.textContent).toContain("Projects");
-      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open quick capture"]')?.disabled).toBe(false);
-      const signInButton = Array.from(container.querySelectorAll("button"))
-        .find((button) => button.textContent?.includes("Checking sign-in"));
-      expect(signInButton?.disabled).toBe(true);
-    } finally {
-      root.unmount();
-      document.body.innerHTML = "";
-    }
+    dashboardFixture.syncStatus = "synced";
+    dashboardFixture.connectionProblem = null;
+    dashboardFixture.lastActionError = null;
   });
 
   it("uses one compact navigation model without a sidebar, hamburger, or floating add button", () => {
-    authFixture.status = "unauthenticated";
-
     const { container, root } = mountShell();
 
     try {
@@ -151,17 +112,57 @@ describe("AppShell authentication states", () => {
     }
   });
 
-  it("lets a signed-out user open and save a local quick capture", async () => {
-    authFixture.status = "unauthenticated";
-    authFixture.user = null;
-    authFixture.lastError = null;
-
+  it("says everything is saved in Firebase and never mentions a local copy or sync", () => {
     const { container, root } = mountShell();
 
     try {
       expect(container.textContent).toContain("Dashboard content");
-      expect(container.textContent).toContain("Local mode");
-      expect(container.textContent).toContain("Sign in to sync");
+      expect(container.textContent).toContain("All changes saved in Firebase");
+      expect(container.textContent).toContain("Nothing is kept on this device.");
+      expect(container.textContent).not.toMatch(/local mode|local workspace|sign in to sync|cloud sync/i);
+    } finally {
+      root.unmount();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it.each([
+    ["saving", "Saving to Firebase…"],
+    ["offline", "Offline: changes are saved when you're back online"],
+    ["error", "Not connected to Firebase"],
+  ] as const)("shows the %s state", (syncStatus, label) => {
+    dashboardFixture.syncStatus = syncStatus;
+    const { container, root } = mountShell();
+
+    try {
+      expect(container.querySelector("#dashboard-save-status")?.textContent).toBe(label);
+    } finally {
+      root.unmount();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("warns while offline and shows a failed save or a stopped connection", () => {
+    dashboardFixture.syncStatus = "offline";
+    dashboardFixture.lastActionError = "Not saved to Firebase: permission denied";
+    dashboardFixture.connectionProblem = "Live updates from Firebase stopped (boom). Reload the page.";
+    const { container, root } = mountShell();
+
+    try {
+      const alert = container.querySelector('[role="alert"]')?.textContent ?? "";
+      expect(alert).toContain("You're offline.");
+      expect(alert).toContain("Not saved to Firebase: permission denied");
+      expect(alert).toContain("Live updates from Firebase stopped");
+    } finally {
+      root.unmount();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("opens and saves a quick capture", async () => {
+    const { container, root } = mountShell();
+
+    try {
 
       const quickCaptureButton = container.querySelector<HTMLButtonElement>('button[aria-label="Open quick capture"]');
       await act(async () => {
@@ -176,7 +177,7 @@ describe("AppShell authentication states", () => {
 
       await act(async () => {
         const valueSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-        valueSetter?.call(textarea, "Signed-out local capture");
+        valueSetter?.call(textarea, "A captured idea");
         textarea?.dispatchEvent(new Event("input", { bubbles: true }));
         await Promise.resolve();
       });
@@ -191,7 +192,7 @@ describe("AppShell authentication states", () => {
       });
 
       expect(dashboardFixture.runQuickCapture).toHaveBeenCalledWith(expect.objectContaining({
-        text: "Signed-out local capture",
+        text: "A captured idea",
       }));
     } finally {
       root.unmount();
@@ -199,73 +200,7 @@ describe("AppShell authentication states", () => {
     }
   });
 
-  it("shows auth/configuration failure without replacing local content", () => {
-    authFixture.status = "unauthenticated";
-    authFixture.user = null;
-    authFixture.lastError = "Unable to reach authentication service.";
-
-    const { container, root } = mountShell();
-
-    try {
-      expect(container.textContent).toContain("Dashboard content");
-      expect(container.textContent).toContain("Local mode");
-      expect(container.textContent).toContain("Cloud sign-in unavailable");
-      expect(container.textContent).toContain("Local data remains available");
-    } finally {
-      root.unmount();
-      document.body.innerHTML = "";
-    }
-  });
-
-  it("clearly warns when local work is visible but not durably stored", () => {
-    authFixture.status = "unauthenticated";
-    dashboardFixture.localPersistenceStatus = "degraded";
-    dashboardFixture.localPersistenceError =
-      "Local persistence is degraded. Latest work remains visible only in this tab and is not durably stored.";
-
-    const { container, root } = mountShell();
-
-    try {
-      expect(container.textContent).toContain("Local mode · Persistence degraded");
-      expect(container.textContent).toContain("visible only in this tab");
-      expect(container.querySelector('[role="alert"]')).not.toBeNull();
-    } finally {
-      root.unmount();
-      document.body.innerHTML = "";
-    }
-  });
-
-  it("does not expose cloud migration while signed out", () => {
-    authFixture.status = "unauthenticated";
-    dashboardFixture.migrationState.phase = "required";
-
-    const { container, root } = mountShell();
-
-    try {
-      expect(container.textContent).toContain("Dashboard content");
-      expect(container.textContent).not.toContain("Import local backup");
-      expect(dashboardFixture.beginMigrationImport).not.toHaveBeenCalled();
-      const signInButton = Array.from(container.querySelectorAll("button"))
-        .find((button) => button.textContent?.includes("Sign in to sync"));
-      expect(signInButton?.disabled).toBe(false);
-    } finally {
-      root.unmount();
-      document.body.innerHTML = "";
-    }
-  });
-
   it("shows user profile and sign-out control when signed in", () => {
-    const user: User = {
-      uid: "u1",
-      email: "dev@example.com",
-      displayName: "Developer",
-      photoURL: "https://example.com/photo.jpg",
-    } as User;
-
-    authFixture.status = "authenticated";
-    authFixture.user = user;
-    authFixture.lastError = null;
-
     const { container, root } = mountShell();
 
     try {
@@ -278,97 +213,7 @@ describe("AppShell authentication states", () => {
     }
   });
 
-  it("offers the migration flow only after sign-in", () => {
-    authFixture.status = "authenticated";
-    authFixture.user = {
-      uid: "u1",
-      email: "dev@example.com",
-      displayName: "Developer",
-    } as User;
-    dashboardFixture.migrationState.phase = "required";
-
-    const { container, root } = mountShell();
-
-    try {
-      expect(container.textContent).toContain("Import local backup");
-      expect(container.textContent).toContain("Cloud is empty. Import local data to start cloud sync.");
-      expect(container.textContent).toContain("Local mode · Cloud sync synced");
-    } finally {
-      root.unmount();
-      document.body.innerHTML = "";
-    }
-  });
-
-  it("requires explicit account association for ownerless legacy recovery", () => {
-    authFixture.status = "authenticated";
-    authFixture.user = {
-      uid: "u1",
-      email: "dev@example.com",
-      displayName: "Developer",
-    } as User;
-    dashboardFixture.migrationState.phase = "required";
-    dashboardFixture.migrationState.markerStatus = "legacy_recovery_unassigned";
-    dashboardFixture.migrationState.hasLocalData = true;
-    dashboardFixture.migrationState.localRecordCounts = { projects: 1 };
-
-    const { container, root } = mountShell();
-
-    try {
-      expect(container.textContent).toContain(
-        "Legacy recovery is local-only until you explicitly associate it with this account.",
-      );
-      expect(container.textContent).toContain("Associate recovery and import");
-      expect(container.textContent).not.toContain("Import local backup");
-    } finally {
-      root.unmount();
-      document.body.innerHTML = "";
-    }
-  });
-
-  it("offers and invokes keep-cloud when authenticated cloud data already exists", async () => {
-    authFixture.status = "authenticated";
-    authFixture.user = {
-      uid: "u1",
-      email: "dev@example.com",
-      displayName: "Developer",
-    } as User;
-    dashboardFixture.migrationState.phase = "required";
-    dashboardFixture.migrationState.hasCloudData = true;
-    dashboardFixture.migrationState.cloudRecordCounts = { projects: 1 };
-    dashboardFixture.beginMigrationKeepCloud.mockResolvedValue(undefined);
-
-    const { container, root } = mountShell();
-
-    try {
-      const keepCloudButton = Array.from(container.querySelectorAll("button"))
-        .find((button) => button.textContent?.includes("Keep cloud data"));
-      expect(keepCloudButton).toBeTruthy();
-
-      await act(async () => {
-        keepCloudButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        await Promise.resolve();
-      });
-
-      expect(dashboardFixture.beginMigrationKeepCloud).toHaveBeenCalledTimes(1);
-    } finally {
-      root.unmount();
-      document.body.innerHTML = "";
-    }
-  });
-
   it("calls signOut when sign-out button is clicked", () => {
-    const user: User = {
-      uid: "u1",
-      email: "dev@example.com",
-      displayName: "Developer",
-      photoURL: "https://example.com/photo.jpg",
-    } as User;
-
-    authFixture.status = "authenticated";
-    authFixture.user = user;
-    authFixture.signOut = vi.fn();
-    authFixture.lastError = null;
-
     const { container, root } = mountShell();
 
     try {

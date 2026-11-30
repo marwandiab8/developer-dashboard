@@ -42,7 +42,6 @@ const {
   writeBatchMock,
   updateDocMock,
   deleteDocMock,
-  initializeFirebaseFirestorePersistenceMock,
   onSnapshotMock,
 } = vi.hoisted(() => ({
   collectionMock: vi.fn(),
@@ -54,7 +53,6 @@ const {
   writeBatchMock: vi.fn(),
   updateDocMock: vi.fn(),
   deleteDocMock: vi.fn(),
-  initializeFirebaseFirestorePersistenceMock: vi.fn(),
   onSnapshotMock: vi.fn((...args: unknown[]) => {
     void args;
     return () => undefined;
@@ -102,7 +100,6 @@ vi.mock("firebase/firestore", () => ({
 
 vi.mock("../src/lib/firebase/client", () => ({
   getFirebaseClient: vi.fn(),
-  initializeFirebaseFirestorePersistence: initializeFirebaseFirestorePersistenceMock,
 }));
 
 import { getFirebaseClient } from "../src/lib/firebase/client";
@@ -270,11 +267,6 @@ describe("firestore adapter ownership", () => {
     writeBatchMock.mockReset();
     updateDocMock.mockReset();
     deleteDocMock.mockReset();
-    initializeFirebaseFirestorePersistenceMock.mockReset();
-    initializeFirebaseFirestorePersistenceMock.mockResolvedValue({
-      state: "enabled",
-      reason: null,
-    });
     onSnapshotMock.mockClear();
     (getFirebaseClient as ReturnType<typeof vi.fn>).mockReset();
   });
@@ -495,11 +487,6 @@ describe("firestore adapter import behavior", () => {
     writeBatchMock.mockReset();
     updateDocMock.mockReset();
     deleteDocMock.mockReset();
-    initializeFirebaseFirestorePersistenceMock.mockReset();
-    initializeFirebaseFirestorePersistenceMock.mockResolvedValue({
-      state: "enabled",
-      reason: null,
-    });
     onSnapshotMock.mockClear();
 
     (getFirebaseClient as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -546,46 +533,6 @@ describe("firestore adapter import behavior", () => {
         delete: vi.fn(),
       }),
     );
-  });
-
-  it("initializes persistence before repository reads and listeners", async () => {
-    let releasePersistence: () => void = () => undefined;
-    const persistenceGate = new Promise<void>((resolve) => {
-      releasePersistence = resolve;
-    });
-
-    initializeFirebaseFirestorePersistenceMock.mockImplementation(async () => {
-      await persistenceGate;
-      return { state: "enabled", reason: null };
-    });
-
-    const repositoryPromise = createFirestoreRepository(uid);
-    await Promise.resolve();
-
-    expect(initializeFirebaseFirestorePersistenceMock).toHaveBeenCalledTimes(1);
-    expect(getDocMock).not.toHaveBeenCalled();
-    expect(getDocsMock).not.toHaveBeenCalled();
-    expect(onSnapshotMock).not.toHaveBeenCalled();
-
-    releasePersistence();
-    const repository = await repositoryPromise;
-
-    expect(getDocMock).not.toHaveBeenCalled();
-    expect(getDocsMock).not.toHaveBeenCalled();
-    expect(onSnapshotMock).not.toHaveBeenCalled();
-
-    await repository.load();
-    const unsubscribe = repository.subscribe(() => undefined);
-    unsubscribe();
-
-    expect(getDocsMock).toHaveBeenCalled();
-    expect(onSnapshotMock).toHaveBeenCalled();
-    expect(
-      initializeFirebaseFirestorePersistenceMock.mock.invocationCallOrder[0],
-    ).toBeLessThan(getDocsMock.mock.invocationCallOrder[0]);
-    expect(
-      initializeFirebaseFirestorePersistenceMock.mock.invocationCallOrder[0],
-    ).toBeLessThan(onSnapshotMock.mock.invocationCallOrder[0]);
   });
 
   it("keeps listener data authoritative when a separately started bootstrap load resolves later", async () => {
@@ -650,7 +597,7 @@ describe("firestore adapter import behavior", () => {
     });
     onSnapshotMock.mockImplementation((...args: unknown[]) => {
       const ref = args[0] as MockRef;
-      const onChange = args[1] as (snapshot: MockQuerySnapshot) => void;
+      const onChange = args[2] as (snapshot: MockQuerySnapshot) => void;
       listenerCallbacks.set(collectionNameFromPath(ref.path)!, onChange);
       return () => undefined;
     });
@@ -678,40 +625,7 @@ describe("firestore adapter import behavior", () => {
     unsubscribe();
   });
 
-  it("continues repository initialization when native persistence is unavailable", async () => {
-    initializeFirebaseFirestorePersistenceMock.mockResolvedValue({
-      state: "unavailable",
-      reason: "unsupported",
-    });
-
-    const repository = await createFirestoreRepository(uid);
-
-    expect(initializeFirebaseFirestorePersistenceMock).toHaveBeenCalledTimes(1);
-    await expect(repository.load()).resolves.toMatchObject({
-      schemaVersion: SCHEMA_VERSION,
-    });
-  });
-
-  it("stops repository initialization when authentication changes during persistence setup", async () => {
-    const auth = { currentUser: { uid } };
-    (getFirebaseClient as ReturnType<typeof vi.fn>).mockReturnValue({ auth, db: {} });
-    let releasePersistence: () => void = () => undefined;
-    initializeFirebaseFirestorePersistenceMock.mockImplementation(() => new Promise((resolve) => {
-      releasePersistence = () => resolve({ state: "enabled", reason: null });
-    }));
-
-    const repository = createFirestoreRepository(uid);
-    await Promise.resolve();
-    auth.currentUser = { uid: "different-user" };
-    releasePersistence();
-
-    await expect(repository).rejects.toThrow(
-      "Authentication changed while initializing the repository.",
-    );
-    expect(getDocMock).not.toHaveBeenCalled();
-  });
-
-  it("returns a cache-capable repository without waiting for a profile document write", async () => {
+  it("returns a repository without waiting for a profile document write", async () => {
     const repository = await createFirestoreRepository(uid);
 
     expect(getDocMock).not.toHaveBeenCalled();
@@ -1355,7 +1269,7 @@ describe("firestore adapter import behavior", () => {
     onSnapshotMock.mockImplementation(
       (...args: unknown[]) => {
         const ref = args[0] as MockRef;
-        const onChange = args[1] as (snapshot: MockQuerySnapshot) => void;
+        const onChange = args[2] as (snapshot: MockQuerySnapshot) => void;
         snapshotListeners.set(ref.path, onChange);
         onChange(querySnapshotFor(ref));
         return () => undefined;

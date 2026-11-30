@@ -4,13 +4,11 @@ const {
   docMock,
   getDocMock,
   getFirebaseClientMock,
-  initializeFirebaseFirestorePersistenceMock,
   setDocMock,
 } = vi.hoisted(() => ({
   docMock: vi.fn(() => ({ path: "users/owner" })),
   getDocMock: vi.fn(),
   getFirebaseClientMock: vi.fn(),
-  initializeFirebaseFirestorePersistenceMock: vi.fn(),
   setDocMock: vi.fn(),
 }));
 
@@ -23,7 +21,6 @@ vi.mock("firebase/firestore", () => ({
 
 vi.mock("../src/lib/firebase/client", () => ({
   getFirebaseClient: getFirebaseClientMock,
-  initializeFirebaseFirestorePersistence: initializeFirebaseFirestorePersistenceMock,
 }));
 
 import {
@@ -53,11 +50,6 @@ describe("user document mapping", () => {
     });
     setDocMock.mockReset();
     setDocMock.mockResolvedValue(undefined);
-    initializeFirebaseFirestorePersistenceMock.mockReset();
-    initializeFirebaseFirestorePersistenceMock.mockResolvedValue({
-      state: "enabled",
-      reason: null,
-    });
     getFirebaseClientMock.mockReset();
     auth.currentUser = {
       uid: "owner",
@@ -92,68 +84,6 @@ describe("user document mapping", () => {
       preferredTheme: "dark",
     });
     expect(payload.schemaVersion).toBe(2);
-  });
-
-  it("awaits persistence before the first user-document read or write", async () => {
-    let releasePersistence: () => void = () => undefined;
-    const persistenceGate = new Promise<void>((resolve) => {
-      releasePersistence = resolve;
-    });
-    initializeFirebaseFirestorePersistenceMock.mockImplementation(async () => {
-      await persistenceGate;
-      return { state: "enabled", reason: null };
-    });
-
-    const upsert = upsertUserDocument("owner");
-    await Promise.resolve();
-
-    expect(initializeFirebaseFirestorePersistenceMock).toHaveBeenCalledWith(db);
-    expect(docMock).not.toHaveBeenCalled();
-    expect(getDocMock).not.toHaveBeenCalled();
-    expect(setDocMock).not.toHaveBeenCalled();
-
-    releasePersistence();
-    await upsert;
-
-    expect(getDocMock).toHaveBeenCalledTimes(1);
-    expect(setDocMock).toHaveBeenCalledTimes(1);
-    expect(
-      initializeFirebaseFirestorePersistenceMock.mock.invocationCallOrder[0],
-    ).toBeLessThan(getDocMock.mock.invocationCallOrder[0]);
-  });
-
-  it("continues user-profile synchronization when native persistence is unavailable", async () => {
-    initializeFirebaseFirestorePersistenceMock.mockResolvedValue({
-      state: "unavailable",
-      reason: "multiple-tabs",
-    });
-
-    await expect(upsertUserDocument("owner")).resolves.toBeUndefined();
-
-    expect(getDocMock).toHaveBeenCalledTimes(1);
-    expect(setDocMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not access the old user document when authentication changes during persistence setup", async () => {
-    let releasePersistence: () => void = () => undefined;
-    initializeFirebaseFirestorePersistenceMock.mockImplementation(() => new Promise((resolve) => {
-      releasePersistence = () => resolve({ state: "enabled", reason: null });
-    }));
-
-    const upsert = upsertUserDocument("owner");
-    await Promise.resolve();
-    auth.currentUser = {
-      uid: "new-owner",
-      displayName: "Other account",
-      email: "other@example.com",
-      photoURL: null,
-    };
-    releasePersistence();
-    await upsert;
-
-    expect(docMock).not.toHaveBeenCalled();
-    expect(getDocMock).not.toHaveBeenCalled();
-    expect(setDocMock).not.toHaveBeenCalled();
   });
 
   it("does not write the old user document when authentication changes during its read", async () => {

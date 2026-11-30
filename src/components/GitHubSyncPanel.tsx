@@ -95,16 +95,16 @@ function GitHubSyncPanelForAuth({ auth }: { auth: ReturnType<typeof useAuth> }) 
   const hasImported = Boolean(status?.lastSuccessfulSyncAt);
   const synchronizationInProgress = phase === "syncing" || Boolean(status?.synchronizationInProgress);
   const actionLabel = !cloudAvailable
-    ? "Sign in to sync GitHub"
+    ? "Sign in to import from GitHub"
     : synchronizationInProgress
-      ? "Synchronizing GitHub..."
+      ? "Updating from GitHub..."
       : hasImported
-        ? "Sync GitHub"
+        ? "Update from GitHub"
         : "Import GitHub Projects";
   const actionDisabled = !cloudAvailable || synchronizationInProgress || !status?.configured || !status.connected;
 
   const connectionLabel = useMemo(() => {
-    if (!cloudAvailable) return auth.status === "loading" ? "Cloud sign-in pending" : "Sign in required";
+    if (!cloudAvailable) return auth.status === "loading" ? "Checking sign-in" : "Sign in required";
     if (!status) return "Unavailable";
     if (!status.configured) return "Not configured";
     if (!status.connected) return "Configured, connection unavailable";
@@ -141,7 +141,7 @@ function GitHubSyncPanelForAuth({ auth }: { auth: ReturnType<typeof useAuth> }) 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="dd-subtitle">Server-side read-only connection</p>
-          <h1 id="github-sync-heading" className="dd-section-title text-xl">GitHub repository sync</h1>
+          <h1 id="github-sync-heading" className="dd-section-title text-xl">Projects from GitHub</h1>
           <p className="mt-1 text-sm text-slate-600">
             Imports every repository accessible to the configured GitHub account. Dashboard work remains protected.
           </p>
@@ -153,14 +153,14 @@ function GitHubSyncPanelForAuth({ auth }: { auth: ReturnType<typeof useAuth> }) 
 
       {cloudAvailable && status ? (
         <div className="grid gap-2 text-sm sm:grid-cols-2">
-          <p><span className="font-medium">Last successful sync:</span> {formatDateTime(status.lastSuccessfulSyncAt)}</p>
-          <p><span className="font-medium">Last sync state:</span> {status.lastSyncStatus.replaceAll("_", " ")}</p>
+          <p><span className="font-medium">Last updated from GitHub:</span> {formatDateTime(status.lastSuccessfulSyncAt)}</p>
+          <p><span className="font-medium">Last update:</span> {status.lastSyncStatus.replaceAll("_", " ")}</p>
         </div>
       ) : null}
 
       {!cloudAvailable ? (
         <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" role="status">
-          GitHub synchronization is unavailable in local mode. Sign in to enable cloud synchronization; local projects remain available.
+          Sign in to import projects from GitHub.
         </p>
       ) : null}
 
